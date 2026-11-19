@@ -40,8 +40,15 @@ cmake --build build -j
 ```
 
 Everything lands in `build/bin/`, where the CEF runtime files (`libcef.so`, `icudtl.dat`, `*.pak`,
-`locales/`) are copied next to the binaries, so `build/bin/` is self-contained and portable as a
+`locales/`) are copied into `build/bin/cef/`, so `build/bin/` is self-contained and portable as a
 folder.
+
+The copy is **not** a one-off at configure time: `lucyn_cef_copy_runtime()` generates
+`build/lucyn-cef-runtime-copy.cmake` and the `lucyn_cef_runtime` build target re-runs it on every
+build. `lucyn`, `lucyn-cef-smoke` and `test_cef_host` depend on that target, so `cmake --build build`
+(and even `cmake --build build --target lucyn`) always refreshes the runtime — a `build/` directory
+whose CMake cache predates a change here cannot leave `build/bin/cef/` stale or empty. Files that
+are already current are skipped, so the extra step costs almost nothing.
 
 ## 3. Test
 
@@ -100,11 +107,27 @@ Both print what they found, what is installed and what they did.
 
 ## Troubleshooting
 
-**`Invalid file descriptor to ICU data`** — CEF could not find `icudtl.dat` next to the loaded
-`libcef.so`. The runtime lives in **`build/bin/cef/`** (one subfolder beside the binaries, found
-through the `$ORIGIN/cef` rpath); never move a binary away from it. Re-run the build so
-`lucyn_cef_copy_runtime()` puts it back. `initCef()` also embeds the distro's absolute `Resources/`
-path as a fallback, so re-run CMake after moving `third_party/cef/`.
+**`lucyn: the Chromium runtime next to this binary is incomplete:`** — `initCef()` found the CEF
+folder beside the binary but one or more of **`libcef.so` (`.dll` on Windows), `icudtl.dat`,
+`resources.pak` and `locales/`** is missing, so it refused to start instead of letting Chromium
+abort inside ICU. The message names the folder and the missing files. Fix it by rebuilding:
+
+```bash
+cmake --build build          # the lucyn_cef_runtime target re-copies the runtime
+```
+
+If that does not help, the distro itself is incomplete — `./scripts/install.sh`, then
+`cmake -S . -B build` and rebuild. This guard covers the old ICU crash: it fires for a hand-edited
+`cef/` folder, an interrupted copy and a build directory configured before the copy step existed.
+
+**`Invalid file descriptor to ICU data`** — this is the crash the check above now prevents, so
+seeing it means the runtime files are wrong in a way the check cannot see (e.g. a corrupt or
+partially downloaded `icudtl.dat`). CEF needs `icudtl.dat` next to the loaded `libcef.so`; the
+runtime lives in **`build/bin/cef/`** (one subfolder beside the binaries, found through the
+`$ORIGIN/cef` rpath) — never move a binary away from that folder. Re-run `./scripts/install.sh`,
+then `cmake -S . -B build` and rebuild, so `lucyn_cef_copy_runtime()` puts a clean set back.
+`initCef()` also embeds the distro's absolute `Resources/` path for a relocated binary, so re-run
+CMake after moving `third_party/cef/`.
 
 **`stack smashing detected` at startup** — the `libcef` next to the binary is from a *different*
 CEF build than the one this binary was compiled with. `initCef()` now detects that mismatch and
@@ -113,6 +136,12 @@ with the whole `cef/` subfolder, never a lone `libcef.so`.
 
 **`CEF binary distribution not found at: ...`** — `third_party/cef/` is missing or incomplete;
 run `./scripts/install.sh`.
+
+**`build/bin/cef/` is empty or half-filled** — usually a build directory whose CMake cache
+predates `lucyn_cef_copy_runtime()`. A plain `cmake --build build` repopulates it (the
+`lucyn_cef_runtime` target runs on every build, no reconfigure needed). To force it from scratch:
+`rm -rf build/bin/cef && cmake -S . -B build && cmake --build build`. Never copy a lone
+`icudtl.dat`/`libcef.so` there by hand — startup checks the whole set and rejects a partial folder.
 
 **C++20 errors from CEF headers** — the `lucyn` target sets `CXX_STANDARD 20` itself; a custom
 build overriding that globally to C++17 will fail.

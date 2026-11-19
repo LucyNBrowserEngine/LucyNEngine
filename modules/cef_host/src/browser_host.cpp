@@ -2102,6 +2102,58 @@ static bool runtimeMatchesBuild(std::string& why) {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Runtime files check — the "Invalid file descriptor to ICU data" guard.
+//
+// CEF needs FOUR things as a set: libcef, icudtl.dat, the *.pak bundles and
+// locales/. The build copies all of them into <exe>/cef/ (lucyn_cef_copy_runtime).
+// When that folder exists but is missing any of them — an interrupted copy, a hand
+// edited folder, a build directory whose CMake cache predates the copy step — the
+// loader falls back to the distro's Release/, which has libcef.so but NOT the data
+// files (they live in Resources/), and Chromium aborts deep inside ICU with
+// "Invalid file descriptor to ICU data received" and a core dump that names none of
+// this. So check the whole set here and refuse with an actionable message instead.
+// ---------------------------------------------------------------------------
+#ifndef __APPLE__
+// The runtime folder beside the executable: <exe>/cef/ (current layout) or <exe>
+// itself (the old flat layout, still accepted). Empty when neither holds anything
+// that looks like a runtime — then initCef() falls back to the build-time distro
+// (a relocated binary, e.g. the cli_download test copying lucyn into a temp dir).
+static std::string runtimeDir() {
+    const std::string exe = core::exeDir();
+    if (exe.empty()) return {};
+    std::error_code ec;
+    if (std::filesystem::is_directory(exe + "/cef", ec)) return exe + "/cef";
+#ifdef _WIN32
+    const char* lib = "/libcef.dll";
+#else
+    const char* lib = "/libcef.so";
+#endif
+    if (std::filesystem::exists(exe + "/icudtl.dat", ec) ||
+        std::filesystem::exists(exe + lib, ec))
+        return exe;
+    return {};
+}
+
+// Names of the runtime files missing from `dir` (empty result = complete).
+static std::vector<std::string> missingRuntimeFiles(const std::string& dir) {
+    std::vector<std::string> missing;
+    std::error_code ec;
+    auto needFile = [&](const char* name) {
+        if (!std::filesystem::exists(dir + "/" + name, ec)) missing.emplace_back(name);
+    };
+#ifdef _WIN32
+    needFile("libcef.dll");
+#else
+    needFile("libcef.so");
+#endif
+    needFile("icudtl.dat");
+    needFile("resources.pak");   // the *.pak set; resources.pak always ships
+    if (!std::filesystem::is_directory(dir + "/locales", ec)) missing.emplace_back("locales/");
+    return missing;
+}
+#endif
+
 bool initCef(int argc, char** argv) {
     if (g_initialized.load()) return true;
 
@@ -2119,6 +2171,34 @@ bool initCef(int argc, char** argv) {
             return false;
         }
     }
+
+    // Refuse an incomplete runtime folder BEFORE CefInitialize() aborts in ICU.
+#ifndef __APPLE__
+    {
+        const std::string dir = runtimeDir();
+        if (!dir.empty()) {
+            const std::vector<std::string> missing = missingRuntimeFiles(dir);
+            if (!missing.empty()) {
+                std::string list;
+                for (const auto& m : missing) {
+                    if (!list.empty()) list += ", ";
+                    list += m;
+                }
+                std::fprintf(stderr,
+                    "lucyn: the Chromium runtime next to this binary is incomplete:\n"
+                    "  folder:  %s\n"
+                    "  missing: %s\n"
+                    "Chromium cannot start without libcef.so, icudtl.dat, *.pak and locales/ -\n"
+                    "it would abort with \"Invalid file descriptor to ICU data received\" instead.\n"
+                    "Fix: rebuild (`cmake --build build`) - the build re-copies the whole\n"
+                    "runtime from third_party/cef/ into build/bin/cef/. If that does not help,\n"
+                    "re-run ./scripts/install.sh and then `cmake -S . -B build`.\n",
+                    dir.c_str(), list.c_str());
+                return false;
+            }
+        }
+    }
+#endif
 
     g_contextReady.store(false);
     g_shuttingDown.store(false);
@@ -2220,19 +2300,11 @@ bool initCef(int argc, char** argv) {
     }
 #else
     {
-        std::string resources;
-        const std::string exe = core::exeDir();
-        if (!exe.empty()) {
-            // The runtime lives in ONE subfolder beside the executable: <exe>/cef/
-            // (so lucyn's own folder holds nothing but lucyn + nothing-data/).
-            // The old flat layout — icudtl.dat directly in <exe> — is still accepted.
-            for (const std::string& dir : {exe + "/cef", exe}) {
-                if (std::ifstream(dir + "/icudtl.dat", std::ios::binary).good()) {
-                    resources = dir;
-                    break;
-                }
-            }
-        }
+        // The runtime lives in ONE subfolder beside the executable: <exe>/cef/
+        // (so lucyn's own folder holds nothing but lucyn + nothing-data/). The old flat
+        // layout — icudtl.dat directly in <exe> — is still accepted. Both were verified
+        // complete above; a relocated binary falls back to the build-time distro.
+        std::string resources = runtimeDir();
         if (resources.empty()) {
 #ifdef LUCYN_CEF_RESOURCES_DIR
             resources = LUCYN_CEF_RESOURCES_DIR;

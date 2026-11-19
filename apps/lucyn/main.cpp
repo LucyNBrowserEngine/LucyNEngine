@@ -421,8 +421,19 @@ int main(int argc, char** argv) {
     auto& log = lucyn::logger::defaultLogger();
     log.setThreshold(lucyn::logger::Threshold::info);   // the launch banner is never a secret
     const bool cefUp = lucyn::cef_host::initCef(argc, argv);
-    if (!cefUp)
-        log.error("CEF init failed; engine commands will fail");
+    if (!cefUp) {
+        // Hard stop. Without a working Chromium runtime every engine command fails
+        // anyway, and a --listen process that keeps running with no browser just looks
+        // hung. initCef() has already printed what is wrong and how to fix it.
+        log.error("CEF init failed - not starting the engine");
+        link.reset();   // stop accepting attachments / remove nothing-data/engine.json
+        // _Exit, like the normal path below: ControlLink's detached stdin reader is
+        // blocked in getline(), and running static destructors (std::cin included)
+        // under it deadlocks when stdin is an open pipe.
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::_Exit(1);
+    }
 
     // The launch banner. STDERR only — stdout is the JSON protocol channel.
     if (cefUp && dlUrl.empty()) {
