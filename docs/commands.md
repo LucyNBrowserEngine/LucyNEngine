@@ -121,6 +121,72 @@ Evaluate JavaScript in the live page (Chromium's V8) and return the result as a 
 
 Errors: `eval failed` (syntax/runtime error carries the message), `timeout evaluating`.
 
+### probe
+
+Inspect the live page's own objects — its model (`window.Store` in app-shaped pages), framework
+internals, Webpack and Comet/Metro modules — without hand-writing `eval` scripts that lose scope.
+This is read-only: it never clicks, navigates or sends anything.
+
+| Arg | Type | Required | Notes |
+|---|---|---|---|
+| `op` | string | no | `paths` (default), `dump`, `get`, `search`, `module` |
+| `path` | string | for `dump` / `get` | dots, brackets and quoted keys: `window.Store.Status`, `webpack.c[42].exports` |
+| `name` | string | for `module` | Comet/Metro module name, e.g. `WAWebSendStatusMsgAction` |
+| `term` | string | for `search` | case-insensitive; matches keys, string values, function names **and function source** |
+| `depth` | number | no | `dump` expansion (default 1, max 10); `search` traversal (default 8) |
+| `limit` | number | no | own keys listed per object (default 120) |
+| `budgetMs` | number | no | `search` time budget (default 6000, max 14000) |
+| `maxMatches`, `maxNodes`, `maxSourceChars` | number | no | hard caps for a hostile page |
+| `scanFactories` | bool | no | default true; `false` skips Webpack factory-source scanning |
+| `moduleBudgetMs` | number | no | Comet module-name scan budget (default 8000, max 12000) |
+| `scanModules` | bool | no | default true; `false` skips the Comet/Metro module-name scan |
+
+The reply's `value` is a **JSON string**. Parse it; every op answers with `ok`, `op`, `elapsedMs`
+and `truncated`, plus the op's fields.
+
+`paths` — what this page exposes:
+
+```json
+→ {"v":1,"id":20,"cmd":"probe","op":"paths"}
+← {"id":20,"ok":true,"value":"{\"ok\":true,\"op\":\"paths\",\"window\":{\"keyCount\":812,\"interesting\":[]},\"store\":{\"found\":false,\"keys\":[]},\"webpack\":{\"chunks\":[],\"require\":false,\"modules\":0},\"comet\":{\"require\":true,\"moduleNames\":0}}"}
+```
+
+`dump` — one object, one level (click/dump again with a longer path to go deeper):
+
+```json
+→ {"v":1,"id":21,"cmd":"probe","op":"dump","path":"window.Store.Status"}
+← {"id":21,"ok":true,"value":"{\"ok\":true,\"op\":\"dump\",\"path\":\"window.Store.Status\",\"value\":{\"type\":\"object\",\"keyCount\":12,\"keys\":[{\"key\":\"sendStatusTextMsg\",\"kind\":\"function\",\"type\":\"function\",\"preview\":\"ƒ sendStatusTextMsg(2)\"}]}}"}
+```
+
+`search` — the useful one when the store is not on `window` and you know only a name:
+
+```json
+→ {"v":1,"id":22,"cmd":"probe","op":"search","term":"sendStatus"}
+← {"id":22,"ok":true,"value":"{\"ok\":true,\"op\":\"search\",\"matches\":[{\"path\":\"webpack.c[\\\"1234\\\"].exports.sendStatusTextMsgAction\",\"kind\":\"key\"},{\"path\":\"webpack.m[4321]\",\"kind\":\"module-source\"}],\"matchCount\":2}"}
+```
+
+It walks `window`, `window.Store` when present, the Webpack module cache (`webpack.c`) and the
+factory source of modules that have not loaded yet (`webpack.m`) — the last one is how you find a
+`WAWeb*Action` before the UI has touched it. A tree dump shows getters as `kind: "getter"`, calls
+them inside `try/catch`, and reports their values instead of throwing.
+
+Current WhatsApp Web is a Comet/Metro build: it has no Webpack runtime, but it exposes
+`window.require("ModuleName")` and its bundles contain `__d("ModuleName", …)` definitions. `search`
+reads the already-loaded bundle text once (sync XHR, budgeted, then cached on the page), matches the
+module **names**, and resolves each hit with `require()`, so `sendStatus` finds
+`WAWebSendStatusMsgAction` and lists its exports. `modules` in the reply reports how many names were
+scanned; `detail.matchingExports` shows the exports whose name contains the term.
+
+`module` — inspect one known module without searching:
+
+```json
+→ {"v":1,"id":23,"cmd":"probe","op":"module","name":"WAWebSendStatusMsgAction"}
+← {"id":23,"ok":true,"value":"{\"ok\":true,\"op\":\"module\",\"name\":\"WAWebSendStatusMsgAction\",\"value\":{\"type\":\"object\",\"keyCount\":3,\"keys\":[{\"key\":\"sendStatusTextMsgAction\",\"kind\":\"function\",\"preview\":\"ƒ sendStatusTextMsgAction(2)\"}]}}"}
+```
+
+Errors: `no property "x" on window.Store`, `no browser instance (CEF not initialised)`,
+`timeout probing the page`.
+
 ### waitFor
 
 Poll the live page until the selector exists.
@@ -230,6 +296,9 @@ Empty the jar.
 → {"v":1,"id":14,"cmd":"clearCookies"}
 ← {"id":14,"ok":true}
 ```
+
+To delete **one** cookie, re-set it with `expires: 1` (any past time) and the same name, domain and
+path — Chromium treats that as a removal. The JS client's `deleteCookie(cookie)` does exactly this.
 
 ### download
 

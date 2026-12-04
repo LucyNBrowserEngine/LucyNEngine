@@ -88,6 +88,10 @@ Your own `package.json` needs `"type": "module"` (this package is ESM) — other
 | `extract(selector)` | CSS selector | text content of first match |
 | `extractAll(selector)` | CSS selector | `string[]` of text contents |
 | `eval(js)` | JS expression | the result, evaluated in the live page context (M6) |
+| `probe(request)` | `op`, `path`, `name`, `term`, caps | parsed JSON: the page's own objects, Webpack and Comet modules |
+| `store(path?, opts?)` | path (default `window.Store`) | `probe({op:"dump"})` |
+| `findInPage(term, opts?)` | search term | `probe({op:"search"})` — keys, strings, functions, source and Comet module names |
+| `module(name, opts?)` | Comet/Metro module name | `probe({op:"module"})`, e.g. `WAWebSendStatusMsgAction` |
 | `waitFor(selector, [opts])` | CSS selector, `opts.timeout` | resolves when the element exists (M6) |
 | `waitIdle([opts])` | `opts.quiet`, `opts.timeout` | resolves when no request has been running or finishing for `quiet` ms (M6; M7 counts requests still in flight) |
 | `click(selector)` | CSS selector (quotes are fine) | the clicked element's tag name (M6) |
@@ -108,6 +112,7 @@ Adblock can be disabled with `adblock: false`; an optional local rule file is pa
 ```js
 const a = new Lucyn({ moonbug: { dashboard: 6969 } });   // or true = raw 2005 + signed 2006 + dashboard 6969
 a.moonbug.onRequest((r) => console.log(r.status, r.url, r.sig));   // every request the ENGINE makes, incl. page scripts' fetch()
+a.moonbug.onInitiator((e) => console.log(e.id, e.initiator));       // fetch()/XHR JavaScript call stack, when available
 await a.visit("https://example.com");
 const ports = await a.moonbug.serve({ dashboard: 0 });             // start more listeners later; 0 = any free port
 const last  = await a.moonbug.captures(10);                        // headers (wire order), timing, body preview

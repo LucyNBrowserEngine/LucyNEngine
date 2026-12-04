@@ -10,6 +10,9 @@
 //   {"v":1, "id":N, "cmd":"extract", "selector":"title"}
 //   {"v":1, "id":N, "cmd":"extractAll", "selector":".price"}
 //   {"v":1, "id":N, "cmd":"eval",    "js":"document.title"}
+//   {"v":1, "id":N, "cmd":"probe",   "op":"dump", "path":"window.Store", "depth":1}      // inspect page objects
+//   {"v":1, "id":N, "cmd":"probe",   "op":"search", "term":"sendStatus"}                  // window + Store + Webpack + Comet
+//   {"v":1, "id":N, "cmd":"probe",   "op":"module", "name":"WAWebSendStatusMsgAction"}   // one Comet/Metro module
 //   {"v":1, "id":N, "cmd":"info"}                          // last URL + capture count
 //   {"v":1, "id":N, "cmd":"download", "url":"https://host/file.pdf"}   // save into nothing-data/downloads/
 //   {"v":1, "id":N, "cmd":"download", "url":"...", "name":"my.pdf", "overwrite":false, "maxBytes":0, "referer":"https://host/"}

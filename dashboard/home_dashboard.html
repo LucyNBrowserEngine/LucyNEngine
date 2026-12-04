@@ -194,7 +194,7 @@
   function applyFilter(it) {
     var f = $("filter").value.trim().toLowerCase();
     if (!f) { it.tr.style.display = ""; return; }
-    var c = it.cap, hay = (c.method + " " + statusText(c) + " " + c.url + " " + c.profile).toLowerCase();
+    var c = it.cap, hay = (c.method + " " + statusText(c) + " " + c.url + " " + c.profile + " " + (c.initiator || "")).toLowerCase();
     it.tr.style.display = hay.indexOf(f) >= 0 ? "" : "none";
   }
   $("filter").addEventListener("input", function () { items.forEach(applyFilter); });
@@ -237,6 +237,9 @@
     kv(d, [["method", c.method], ["url", c.url], ["final url", c.finalUrl], ["status", statusText(c) + (c.error ? "  (" + c.error + ")" : "")],
            ["profile", who], ["http", c.httpVersion || "?"], ["remote", c.remoteIp ? c.remoteIp + ":" + c.remotePort : "-"],
            ["redirects", c.redirects], ["when", new Date(c.ts).toISOString()]]);
+
+    d.appendChild(el("h2", null, "Initiator (JavaScript stack)"));
+    d.appendChild(el("pre", null, c.initiator || "No fetch/XHR call site captured"));
 
     d.appendChild(el("h2", null, "Timing"));
     timing(d, c.timing);

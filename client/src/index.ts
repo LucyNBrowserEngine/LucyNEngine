@@ -256,6 +256,108 @@ export interface SetCookieOptions {
   expires?: number;
 }
 
+/** One request for `probe()`: a generic inspection of the live page's own objects. */
+export interface ProbeRequest {
+  op?: "paths" | "dump" | "get" | "search" | "module";
+  /** Dot/bracket path for `dump` and `get`, e.g. "window.Store.Status". */
+  path?: string;
+  /** Module name for `module`, e.g. "WAWebSendStatusMsgAction" (Comet/Metro `require`). */
+  name?: string;
+  /** Case-insensitive term for `search` (keys, string values, function names and source). */
+  term?: string;
+  /** How many levels a dump expands (default 1). */
+  depth?: number;
+  /** Max keys listed per object (default 120). */
+  limit?: number;
+  /** Search time budget in ms (default 6000, max 14000). */
+  budgetMs?: number;
+  /** Time for the module-name scan only, in ms (default 8000, max 12000). */
+  moduleBudgetMs?: number;
+  /** Stop after this many matches (default 200). */
+  maxMatches?: number;
+  /** Stop after this many objects (default 20000). */
+  maxNodes?: number;
+  /** Stop scanning Webpack factory source after this many characters. */
+  maxSourceChars?: number;
+  /** Set false to skip Webpack factory-source scanning. */
+  scanFactories?: boolean;
+  /** Set false to skip the Comet/Metro module-name scan. */
+  scanModules?: boolean;
+}
+
+/** One property in a probe dump. */
+export interface ProbeKey {
+  key: string;
+  kind?: "value" | "getter" | "function";
+  type: string;
+  preview?: string;
+  value?: unknown;
+  name?: string;
+  source?: string;
+  children?: ProbeValue;
+}
+
+/** A value described by a probe dump. */
+export interface ProbeValue {
+  type: string;
+  ctor?: string;
+  preview?: string;
+  value?: unknown;
+  length?: number;
+  keyCount?: number;
+  keys?: ProbeKey[];
+  keysOverflow?: number;
+  name?: string;
+  arity?: number;
+  source?: string;
+}
+
+/** One hit from a probe search. */
+export interface ProbeMatch {
+  path: string;
+  kind: "key" | "string" | "function" | "module-source" | "module" | string;
+  detail?: {
+    type?: string;
+    preview?: string;
+    context?: string;
+    name?: string;
+    arity?: number;
+    /** `module` matches: exports of the module, and those whose name contains the term. */
+    exports?: string[];
+    matchingExports?: string[];
+  };
+}
+
+/** The parsed JSON answer of the `probe` command. */
+export interface ProbeResult {
+  ok: boolean;
+  op: string;
+  error?: string;
+  path?: string;
+  name?: string;
+  value?: ProbeValue;
+  term?: string;
+  matches?: ProbeMatch[];
+  matchCount?: number;
+  window?: { keyCount: number; interesting: string[] };
+  store?: { found: boolean; keys: string[]; keyCount?: number; statusKeys?: string[]; error?: string };
+  webpack?: { chunks: string[]; require: boolean; modules: number; factories?: number; factoryChars?: number; error?: string };
+  /** Comet/Metro (current WhatsApp Web): `require("WAWebX")` and scanned module names. */
+  comet?: { require: boolean; moduleNames: number };
+  modules?: {
+    registry: "comet" | "none" | string;
+    names: number;
+    scannedScripts: number;
+    chars: number;
+    cached: boolean;
+    error?: string;
+  };
+  tip?: string;
+  scanned?: number;
+  truncated?: boolean;
+  elapsedMs?: number;
+}
+
 /** One request/response pair as returned by `moonbug.captures()`. */
 export interface Capture {
   /** 1, 2, 3 ... per Moonbug instance. */
@@ -267,6 +369,8 @@ export interface Capture {
   url: string;
   /** After redirects. */
   finalUrl: string;
+  /** JavaScript stack that started fetch()/XHR, when Chromium's page tap can capture it. */
+  initiator: string;
   /** Legacy impersonation target (always "" since the CEF migration). */
   profile: string;
   /** Legacy impersonation flag (always false since the CEF migration). */
@@ -277,6 +381,8 @@ export interface Capture {
   status: number;
   /** Empty on success. */
   error: string;
+  /** JavaScript call stack for fetch()/XHR when the renderer tap has reported it. */
+  initiator?: string;
   httpVersion: string;
   remoteIp: string;
   remotePort: number;
@@ -325,6 +431,13 @@ export interface RequestEvent {
   /** NULLBYTE's HMAC-SHA256 seal of the full capture — the same `id` + `sig`
    * appear on the signed stream and in the dashboard. */
   sig: string;
+}
+
+/** Emitted when the renderer-side fetch/XHR tap adds its JavaScript call site. */
+export interface RequestInitiatorEvent {
+  event: "requestInitiator";
+  id: number;
+  initiator: string;
 }
 
 /** An engine note (blocked subresource, skipped action, ...). */
@@ -713,6 +826,39 @@ export class LucynSession extends EventEmitter {
   }
 
   /**
+   * Inspect the live page's own objects without writing `eval` snippets.
+   *
+   * `op: "paths"` summarises what the page exposes (`window.Store`, Webpack chunks/modules);
+   * `dump`/`get` walk a dot/bracket path; `search` walks window, `window.Store`, the Webpack
+   * module cache and factory source for a key, string, function name or source match.
+   * The answer is the parsed JSON the page produced. Caps (depth, nodes, matches, time)
+   * keep a hostile page from hanging the tab.
+   */
+  async probe(request: ProbeRequest = {}): Promise<ProbeResult> {
+    const r = await this._send<{ value: string }>({ cmd: "probe", ...request });
+    try {
+      return JSON.parse(r.value) as ProbeResult;
+    } catch {
+      throw new Error(`probe returned something that is not JSON: ${r.value.slice(0, 200)}`);
+    }
+  }
+
+  /** Inspect one Comet/Metro module by name, e.g. `module("WAWebSendStatusMsgAction")`. */
+  async module(name: string, opts: Omit<ProbeRequest, "op" | "name"> = {}): Promise<ProbeResult> {
+    return this.probe({ op: "module", name, ...opts });
+  }
+
+  /** Dump one object from the live page (default `window.Store`). */
+  async store(path = "window.Store", opts: Omit<ProbeRequest, "op" | "path"> = {}): Promise<ProbeResult> {
+    return this.probe({ op: "dump", path, ...opts });
+  }
+
+  /** Search the live page (and its Webpack modules) for a term. */
+  async findInPage(term: string, opts: Omit<ProbeRequest, "op" | "term"> = {}): Promise<ProbeResult> {
+    return this.probe({ op: "search", term, ...opts });
+  }
+
+  /**
    * Wait until `selector` matches an element in the live DOM.
    * Keeps pumping timers / jobs until the element appears or the timeout elapses.
    * @param selector  CSS selector
@@ -799,6 +945,24 @@ export class LucynSession extends EventEmitter {
   }
 
   /**
+   * Delete one cookie from the jar. Chromium identifies a cookie by name + domain + path,
+   * so pass the fields from `cookies()`; `expires: 1` is what makes it a deletion.
+   */
+  async deleteCookie(cookie: Pick<Cookie, "name" | "domain"> & Partial<Cookie>): Promise<void> {
+    await this._send({
+      cmd: "setCookie",
+      name: cookie.name,
+      value: "",
+      domain: cookie.domain,
+      path: cookie.path || "/",
+      secure: Boolean(cookie.secure),
+      httpOnly: Boolean(cookie.httpOnly),
+      hostOnly: cookie.hostOnly !== false,
+      expires: 1,
+    });
+  }
+
+  /**
    * Download a URL straight into the engine's data folder (`nothing-data/downloads/`). Uses the same cookie
    * jar and Moonbug capture as everything else; the file is written only after a complete 2xx transfer.
    * Nothing is overwritten unless asked: a name that exists becomes "name (1).ext".
@@ -845,7 +1009,9 @@ export class LucynSession extends EventEmitter {
     if (this._attached) {
       this._closed = true;
       try { this._rl?.close(); } catch { /* ignore */ }
-      try { this._sock?.end(); } catch { /* ignore */ }
+      // destroy(), not end(): the engine keeps its side open, so end() would leave
+      // the socket (and the whole script) alive after the last command.
+      try { this._sock?.destroy(); } catch { /* ignore */ }
       return;
     }
     try {
@@ -896,6 +1062,12 @@ export class Moonbug {
   /** Alias of onRequest: captures are reported once the response (or failure) is in. */
   onResponse(fn: (req: RequestEvent) => void): () => void {
     return this.onRequest(fn);
+  }
+
+  /** Called when Moonbug learns the JavaScript source stack for a fetch/XHR capture. */
+  onInitiator(fn: (event: RequestInitiatorEvent) => void): () => void {
+    this._s.on("requestInitiator", fn);
+    return () => this._s.off("requestInitiator", fn);
   }
 
   /**

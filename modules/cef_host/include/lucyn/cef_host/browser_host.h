@@ -136,6 +136,7 @@ public:
         std::string body;           // the response bytes, text/code resources only (capped, see bodyTruncated)
         bool bodyTruncated = false; // true when the text was cut at the engine's cap
         std::string contentType;    // response Content-Type (the controller's asset classification; may be empty)
+        std::string initiator;      // renderer fetch/XHR JavaScript stack, with tap frames removed
     };
     using ResourceHandler = std::function<void(const ResourceEvent&)>;
     void setResourceHandler(ResourceHandler h);

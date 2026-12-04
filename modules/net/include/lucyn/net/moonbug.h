@@ -32,6 +32,7 @@ struct Capture {
     std::string   method = "GET";
     std::string   url;                  // as requested
     std::string   finalUrl;             // after redirects
+    std::string   initiator;            // JavaScript stack for renderer fetch/XHR, when available
     std::string   profile;              // curl-impersonate target the switcher asked for ("" = none)
     bool          impersonating = false;// ... and whether the handle was really wearing it
 
@@ -88,6 +89,8 @@ public:
     // see the body without onCapture firing a second time for the same id.
     // Returns false when the id is no longer in the history (evicted / cleared).
     bool       attachBody(std::uint64_t id, const std::string& body, bool truncated = false);
+    // Attach renderer-side fetch/XHR source information when its response tap arrives.
+    bool       attachInitiator(std::uint64_t id, const std::string& initiator);
 
     // ---- reading ---------------------------------------------------------------------------
     std::vector<Capture> recent(std::size_t n) const;   // oldest first, at most n

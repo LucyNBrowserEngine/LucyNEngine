@@ -150,6 +150,22 @@ One honest limit: the tap runs in the page context of every frame, so a socket a
 **Web Worker** or **Service Worker** is outside what CEF exposes to the engine and its frames are
 not captured.
 
+### Decoding WhatsApp binary frames
+
+WhatsApp Web sends tokenised binary XML, not text. `morefeatures/wadecoder/` turns those frames
+into the node tree you can read (`<iq type="set" to="status@broadcast">`). It handles the flag
+byte, zlib-deflated frames, single/double-byte dictionary tokens, packed nibble/hex strings, JIDs
+and nested content:
+
+```bash
+bun morefeatures/wadecoder/decode.mjs "00 f8 01 19"
+bun morefeatures/wadecoder/decode.mjs --frames nothing-data/ws-frames.jsonl --limit 20
+```
+
+The tables are kept out of the engine's C++ modules: they are one protocol's knowledge, not
+browser code. `bun test morefeatures/wadecoder` checks the decoder against an encoder built from
+the same tables.
+
 ## Install
 
 ### Releases are source only — you build it yourself
@@ -187,15 +203,15 @@ curl -s https://raw.githubusercontent.com/LucyNBrowserEngine/LucyNEngine/main/re
 ```json
 {
   "name": "LucyN",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "cef_version": "156.0.7+g47dbc1d+chromium-156.0.8078.17",
   "cef_build": "3652",
   "chromium_version": "156.0.8078.17",
   "requires_local_build": true,
   "notice": "USING LUCYN REQUIRES YOU TO BUILD IT ON YOUR OWN MACHINE. …",
-  "download_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/releases/download/V1.0.1/LucyN-1.0.1-source.zip",
-  "source_archive_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/archive/refs/tags/V1.0.1.zip",
-  "release_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/releases/tag/V1.0.1",
+  "download_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/releases/download/V1.1.0/LucyN-1.1.0-source.zip",
+  "source_archive_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/archive/refs/tags/V1.1.0.zip",
+  "release_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/releases/tag/V1.1.0",
   "docs_url": "https://github.com/LucyNBrowserEngine/LucyNEngine/blob/main/docs/building.md"
 }
 ```
@@ -278,6 +294,7 @@ errors come back as `{"id":N,"ok":false,"error":"..."}`.
 | `extract` | `selector` | `{value}` — text of the first match |
 | `extractAll` | `selector` | `{values:[...]}` — every match |
 | `eval` | `js` | `{value}` — evaluated in the live page |
+| `probe` | `op?`, `path?`, `name?`, `term?`, `depth?` | `{value}` — JSON view of the page's own objects, Webpack and Comet modules |
 | `waitFor` | `selector`, `timeout?` | `{value}` — polls the live DOM |
 | `waitIdle` | `quiet?`, `timeout?` | `{ok}` — network quiet **and** in-flight requests done |
 | `click` | `selector` | `{value}` — a real `.click()` in the page |
@@ -285,7 +302,7 @@ errors come back as `{"id":N,"ok":false,"error":"..."}`.
 | `submit` | `selector` | `{tag}` — submits the form and follows the navigation |
 | `screenshot` | `name?`, `width?` | `{path}` — Chromium's offscreen frame as PNG |
 | `download` | `url`, `name?`, `overwrite?`, `maxBytes?`, `referer?` | `{path, name, bytes, status, type, url}` |
-| `cookies` | `url?` | `{cookies:[...]}` — the jar, or what a request to `url` would carry |
+| `cookies` | `url?` | `{cookies:[...]}` — the jar, or what a request to `url` would carry; an `expires` in the past (via `setCookie`) deletes one |
 | `setCookie` | `name`, `value`, `domain`\|`url`, ... | `{ok}` |
 | `clearCookies` | — | `{ok}` |
 | `info` | — | `{url, captures}` |
@@ -481,6 +498,8 @@ Everything about what a capture holds, the endpoints and the sealing: **[docs/mo
 apps/lucyn/        the engine binary (JSON over stdio)
 modules/           core, net (Moonbug), security, server, search, logger,
                    adblock, cef_host (Chromium host), controller (command loop)
+morefeatures/      protocol-specific support that must not leak into the engine's
+                   generic code (wadecoder: WhatsApp binary XML)
 client/            the @lucyn/browser Node.js package
 test/              example.js — five jobs on five websites
 dashboard/         capture dashboard assets

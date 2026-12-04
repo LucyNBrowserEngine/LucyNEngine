@@ -686,6 +686,7 @@ public:
         const bool numeric = arguments[4]->IsInt() || arguments[4]->IsUInt() || arguments[4]->IsDouble();
         a->SetDouble(4, numeric ? arguments[4]->GetDoubleValue() : 0);  // bytes read
         a->SetInt(5, arguments[5]->IsBool() && arguments[5]->GetBoolValue() ? 1 : 0);    // truncated
+        a->SetString(6, arguments.size() > 6 && arguments[6]->IsString() ? arguments[6]->GetStringValue() : CefString()); // JS initiator
         frame->SendProcessMessage(PID_BROWSER, msg);
         retval = CefV8Value::CreateBool(true);
         return true;
@@ -706,11 +707,15 @@ static const char kNetTapJs[] = R"LUCYNJS(
   window.__lucynNetTap = 1;
   var MAX = 512 * 1024;          // bytes of body text reported per response
   var MAX_LEN = 2 * 1024 * 1024; // skip reading bodies bigger than this
-  function tap(url, method, status, body, bytes, truncated) {
+  function tap(url, method, status, body, bytes, truncated, source) {
     try {
       window.lucynNetTap(String(url || ""), String(method || "GET"), status | 0,
-                         String(body || ""), bytes | 0, truncated ? 1 : 0);
+                         String(body || ""), bytes | 0, truncated ? 1 : 0, String(source || ""));
     } catch (e) {}
+  }
+  function callSite() {
+    try { return String((new Error()).stack || "").split("\n").slice(3).join("\n"); }
+    catch (e) { return ""; }
   }
   function textish(ct) {
     ct = (ct || "").toLowerCase();
@@ -732,6 +737,7 @@ static const char kNetTapJs[] = R"LUCYNJS(
   if (typeof origFetch === "function") {
     window.fetch = function (input, init) {
       var url = "", method = "GET";
+      var source = callSite();
       try {
         url = typeof input === "string" ? input : (input && input.url) || "";
         method = (init && init.method) || (input && input.method) || "GET";
@@ -741,14 +747,19 @@ static const char kNetTapJs[] = R"LUCYNJS(
       if (!p || typeof p.then !== "function") return p;
       return p.then(function (res) {
         try {
-          if (res && res.headers && textish(res.headers.get("content-type")) && !tooBig(res)) {
+          if (res) {
             var u = res.url || url, m = method, st = res.status;
-            res.clone().text().then(function (t) {
-              tap(u, m, st, clip(t), t.length, t.length > MAX);
-            }, function () {});
+            if (res.headers && textish(res.headers.get("content-type")) && !tooBig(res)) {
+              res.clone().text().then(function (t) {
+                tap(u, m, st, clip(t), t.length, t.length > MAX, source);
+              }, function () { tap(u, m, st, "", 0, false, source); });
+            } else tap(u, m, st, "", 0, false, source);
           }
         } catch (e) {}
         return res;
+      }, function (e) {
+        tap(url, method, 0, "", 0, false, source);
+        throw e;
       });
     };
   }
@@ -763,19 +774,32 @@ static const char kNetTapJs[] = R"LUCYNJS(
     };
     X.prototype.send = function () {
       var self = this;
+      var source = callSite();
       self.addEventListener("loadend", function () {
         try {
-          if (!self.status) return;                       // network error / abort
+          if (!self.status) {
+            tap(self.__lucynUrl || "", self.__lucynMethod || "GET", 0, "", 0, false, source);
+            return;
+          }
           var ct = self.getResponseHeader("content-type") || "";
-          if (!textish(ct)) return;
+          if (!textish(ct)) {
+            tap(self.responseURL || self.__lucynUrl || "", self.__lucynMethod || "GET", self.status, "", 0, false, source);
+            return;
+          }
           var len = +(self.getResponseHeader("content-length") || 0);
-          if (len > MAX_LEN) return;
+          if (len > MAX_LEN) {
+            tap(self.responseURL || self.__lucynUrl || "", self.__lucynMethod || "GET", self.status, "", 0, false, source);
+            return;
+          }
           var rt = self.responseType || "", t;
           if (!rt || rt === "text") t = self.responseText || "";
           else if (rt === "json") t = JSON.stringify(self.response);
-          else return;
+          else {
+            tap(self.responseURL || self.__lucynUrl || "", self.__lucynMethod || "GET", self.status, "", 0, false, source);
+            return;
+          }
           var u = self.responseURL || self.__lucynUrl || "";
-          tap(u, self.__lucynMethod || "GET", self.status, clip(t), t.length, t.length > MAX);
+          tap(u, self.__lucynMethod || "GET", self.status, clip(t), t.length, t.length > MAX, source);
         } catch (e) {}
       });
       return origSend.apply(this, arguments);
@@ -1384,6 +1408,7 @@ public:
             ev.body          = a->GetString(3).ToString();
             ev.bytes         = static_cast<long long>(a->GetDouble(4));
             ev.bodyTruncated = a->GetInt(5) != 0;
+            ev.initiator     = a->GetSize() > 6 ? a->GetString(6).ToString() : std::string();
             std::function<void(const BrowserInstance::ResourceEvent&)> h;
             {
                 std::lock_guard<std::mutex> lock(state_->mu);

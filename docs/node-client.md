@@ -97,6 +97,10 @@ second browser**: `visit()` navigates it, `screenshot()` reads the same Chromium
 | `extract(selector)` | CSS selector | `string` | first match; **rejects** when there is none |
 | `extractAll(selector)` | CSS selector | `string[]` | every match, document order |
 | `eval(js)` | JS expression | result | evaluated in the live page (V8) |
+| `probe(request)` | `op`, `path`, `name`, `term`, caps | parsed JSON | inspects the page's own objects, Webpack and Comet modules |
+| `store(path?, opts?)` | path (default `window.Store`) | parsed JSON | `probe({op:"dump"})` |
+| `findInPage(term, opts?)` | term | parsed JSON | `probe({op:"search"})` over window, Store, Webpack and Comet module names |
+| `module(name, opts?)` | name | parsed JSON | `probe({op:"module"})` for a Comet/Metro module |
 | `waitFor(selector, [opts])` | `opts.timeout` (ms) | `string` (the selector) | polls the live DOM every 100 ms |
 | `waitIdle([opts])` | `opts.quiet` (500), `opts.timeout` | `void` | waits for network silence **and** in-flight requests |
 | `click(selector)` | CSS selector | `string` (tagName) | a real `.click()` in the page |

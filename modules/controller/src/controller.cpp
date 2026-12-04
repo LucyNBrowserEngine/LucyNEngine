@@ -46,6 +46,13 @@
 
 namespace {
 
+// Generic in-page object probe used by the `probe` command. It has to run in
+// the target page, so it is page JS; it knows nothing about any one site.
+// See modules/controller/src/store_probe.inc (kept out of line for readability).
+const char kStoreProbeJs[] =
+#include "store_probe.inc"
+;
+
 // Returns the value of a string field in a flat JSON object, or "".
 // Only handles {"key":"value",...}  (no nesting needed for protocol objects).
 std::string jsonGetStr(const std::string& json, const std::string& key) {
@@ -366,7 +373,7 @@ struct Controller::Impl {
     // event normally lands AFTER Finish (the page reads the response once the
     // network is done), so it is attached to the stored capture; when the tap wins
     // the race the text waits here for Finish to merge it.
-    struct UrlBody { std::uint64_t captureId = 0; std::string body; bool truncated = false; long long ts = 0;
+    struct UrlBody { std::uint64_t captureId = 0; std::string body; std::string initiator; bool truncated = false; long long ts = 0;
                     // Content hash of the last body seen for this URL: the response
                     // filter and the page-side tap both report fetch/XHR responses,
                     // and this is how the duplicate is recognized (kept across the
@@ -410,23 +417,35 @@ struct Controller::Impl {
         // missing Content-Type on one path can't lose the file.
         if (ev.phase == Ev::Body) {
             const std::size_t h = fnv1a(ev.body);
+            const bool hasBody = !ev.body.empty() || ev.bytes > 0;
             std::uint64_t attachId = 0;
+            std::uint64_t initiatorId = 0;
             bool dup = false;
             {
                 std::lock_guard<std::mutex> lk(resMu_);
                 UrlBody& s = bodyBy_[ev.url];
                 s.ts = wallMs();
-                if (s.haveHash && s.bodyHash == h) {
-                    dup = true;                       // identical duplicate: one body is enough
-                } else {
-                    s.bodyHash = h;
-                    s.haveHash = true;
-                    if (s.captureId) attachId = s.captureId;   // the capture is already out: patch it
-                    else             { s.body = ev.body; s.truncated = ev.bodyTruncated; }  // it is not: park it
+                if (!ev.initiator.empty()) {
+                    s.initiator = ev.initiator;
+                    if (s.captureId) initiatorId = s.captureId;
+                }
+                if (hasBody) {
+                    if (s.haveHash && s.bodyHash == h) {
+                        dup = true;                   // identical duplicate: one body is enough
+                    } else {
+                        s.bodyHash = h;
+                        s.haveHash = true;
+                        if (s.captureId) attachId = s.captureId; // the capture is already out: patch it
+                        else { s.body = ev.body; s.truncated = ev.bodyTruncated; } // it is not: park it
+                    }
                 }
                 pruneBodyState();
             }
-            if (!dup && attachId) moonbug.attachBody(attachId, ev.body, ev.bodyTruncated);
+            if (hasBody && !dup && attachId) moonbug.attachBody(attachId, ev.body, ev.bodyTruncated);
+            if (initiatorId && moonbug.attachInitiator(initiatorId, ev.initiator)) {
+                emit("{\"event\":\"requestInitiator\",\"id\":" + std::to_string(initiatorId) +
+                     ",\"initiator\":\"" + jsonEsc(ev.initiator) + "\"}");
+            }
             enqueueArtifact(ev.url, ev.contentType, ev.body);
             return;
         }
@@ -457,10 +476,12 @@ struct Controller::Impl {
             std::lock_guard<std::mutex> lk(resMu_);
             UrlBody& s = bodyBy_[ev.url];
             const bool fresh = (s.captureId == 0);
+            if (!s.initiator.empty()) cap.initiator = s.initiator;
             if (fresh) {
                 if (!s.body.empty()) { cap.responseBody = s.body; cap.bodyTruncated = s.truncated; }
                 s.body.clear();
                 s.truncated = false;
+                s.initiator.clear();
             }
             s.captureId = cap.id;
             s.ts = wallMs();
@@ -768,6 +789,7 @@ struct Controller::Impl {
                ",\"method\":\"" + jsonEsc(c.method) + "\",\"url\":\"" + jsonEsc(c.url) +
                "\",\"status\":" + std::to_string(c.status) + ",\"ms\":" + ms +
                ",\"bytes\":" + std::to_string(c.responseBytes) + ",\"error\":\"" + jsonEsc(c.error) +
+               "\",\"initiator\":\"" + jsonEsc(c.initiator) +
                "\",\"sig\":\"" + nullbyte.sign(net::Moonbug::toJson(c)) + "\"}";
     }
 
@@ -1056,6 +1078,43 @@ struct Controller::Impl {
         return replyErr(id, "no browser instance (CEF not initialised)");
 #else
         (void)selector;
+        return replyErr(id, "built without CEF");
+#endif
+    }
+
+    // probe {op?: "paths"|"dump"|"get"|"search"|"module", path?, name?, term?,
+    //        depth?, limit?, budgetMs?, moduleBudgetMs?, maxMatches?, maxNodes?,
+    //        maxSourceChars?, scanModules?, scanFactories?}
+    // Walks the live page's own objects (window, window.Store, Webpack's module
+    // cache and factory source, Comet/Metro module names) and answers with one
+    // JSON string in `value`.
+    // It is `eval` with a microscope: path resolution, safe getters, caps.
+    std::string cmdProbe(long long id, const std::string& line) {
+#ifdef LUCYN_CONTROLLER_HAVE_CEF
+        if (!cef_) return replyErr(id, "no browser instance (CEF not initialised)");
+        std::string op = jsonGetStr(line, "op");
+        if (op.empty()) op = "paths";
+        std::string args = "{\"op\":\"" + jsonEsc(op) + "\"";
+        for (const char* key : {"path", "name", "term"}) {
+            std::string value = jsonGetStr(line, key);
+            if (value.empty()) continue;
+            args += ",\"" + std::string(key) + "\":\"" + jsonEsc(value) + "\"";
+        }
+        for (const char* key : {"depth", "limit", "budgetMs", "moduleBudgetMs", "maxMatches", "maxNodes", "maxSourceChars"}) {
+            long long value = jsonGetInt(line, key);
+            if (value < 0) continue;
+            args += ",\"" + std::string(key) + "\":" + std::to_string(value);
+        }
+        args += "}";
+        std::string js = std::string("(") + kStoreProbeJs + ")(" + args + ")";
+        bool done = false, ok = false;
+        std::string val, err;
+        cef_->eval(js, [&](bool o, const std::string& v, const std::string& e) { done = true; ok = o; val = v; err = e; });
+        if (!cefWait([&] { return done; }, 20000)) return replyErr(id, "timeout probing the page");
+        if (!ok) return replyErr(id, err.empty() ? "probe failed" : err);
+        return replyValue(id, val);
+#else
+        (void)line;
         return replyErr(id, "built without CEF");
 #endif
     }
@@ -1459,6 +1518,8 @@ struct Controller::Impl {
             } else if (cmd == "eval") {
                 std::string js = jsonGetStr(line, "js");
                 reply(cmdEval(id, js));
+            } else if (cmd == "probe") {
+                reply(cmdProbe(id, line));
             } else if (cmd == "waitFor") {
                 std::string sel = jsonGetStr(line, "selector");
                 if (sel.empty()) { reply(replyErr(id, "'selector' required")); continue; }

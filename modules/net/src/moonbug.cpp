@@ -102,6 +102,25 @@ bool Moonbug::attachBody(std::uint64_t id, const std::string& body, bool truncat
     return true;
 }
 
+bool Moonbug::attachInitiator(std::uint64_t id, const std::string& initiator) {
+    if (initiator.empty()) return false;
+    Capture updated;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (auto it = history_.rbegin(); it != history_.rend(); ++it) {
+            if (it->id != id) continue;
+            it->initiator = initiator;
+            updated = *it;
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+    fire(Kind::Update, updated);
+    return true;
+}
+
 std::vector<Capture> Moonbug::recent(std::size_t n) const {
     std::lock_guard<std::mutex> lk(mu_);
     std::size_t take = std::min(n, history_.size());
@@ -219,6 +238,7 @@ std::string Moonbug::toJson(const Capture& c, std::size_t previewBytes) {
     o += ",\"method\":";     appendJsonString(o, c.method);
     o += ",\"url\":";        appendJsonString(o, c.url);
     o += ",\"finalUrl\":";   appendJsonString(o, c.finalUrl);
+    o += ",\"initiator\":";  appendJsonString(o, c.initiator);
     o += ",\"profile\":";    appendJsonString(o, c.profile);
     o += ",\"impersonating\":"; o += c.impersonating ? "true" : "false";
     o += ",\"done\":";       o += c.done ? "true" : "false";
