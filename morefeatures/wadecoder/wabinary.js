@@ -333,22 +333,39 @@ function readNode(reader) {
 
 /* ----------------------------------------------------------------- frame */
 
+// WhatsApp deflates the body with RAW deflate (no zlib header), which is why a
+// real frame after the 0x02 flag starts with the deflate stream, not 0x78 0x9c.
+// A zlib-wrapped body is accepted too, so older captures keep decoding.
 async function inflateDeflate(bytes) {
+  const errors = [];
   if (typeof DecompressionStream === "function") {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    for (const format of ["deflate-raw", "deflate"]) {
+      try {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch (error) {
+        errors.push(error);
+      }
+    }
   }
   if (typeof require === "function") {
     // Bun/Node fallback; never reached in a browser.
     const zlib = require("node:zlib");
-    return new Uint8Array(zlib.inflateSync(bytes));
+    for (const inflate of [zlib.inflateRawSync, zlib.inflateSync]) {
+      try {
+        return new Uint8Array(inflate(bytes));
+      } catch (error) {
+        errors.push(error);
+      }
+    }
   }
-  throw new WABinaryError("this environment cannot inflate zlib frames");
+  const last = errors[errors.length - 1];
+  throw last instanceof Error ? last : new WABinaryError("this environment cannot inflate deflated frames");
 }
 
 /**
  * Decode one WhatsApp frame. Handles the flag byte WhatsApp prefixes to a
- * frame (0x00 = plain, 0x02 = zlib deflate) and, when the caller pasted a raw
+ * frame (0x00 = plain, 0x02 = deflate) and, when the caller pasted a raw
  * node with no flag, falls back to decoding it directly.
  *
  * opts.encoding: "auto" | "hex" | "base64" | "text" (see toBytes)

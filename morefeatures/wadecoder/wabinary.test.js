@@ -4,7 +4,7 @@
 //   bun test morefeatures/wadecoder
 
 import { describe, expect, test } from "bun:test";
-import { deflateSync } from "node:zlib";
+import { deflateRawSync, deflateSync } from "node:zlib";
 import {
   TAGS,
   TOKEN_MAP,
@@ -161,7 +161,17 @@ describe("WABinary decoder", () => {
     expect(json.content.hex).toBe("00 ff 10 42");
   });
 
-  test("inflates a zlib-compressed frame behind the 0x02 flag", async () => {
+  test("inflates a raw-deflate frame behind the 0x02 flag (what WhatsApp sends)", async () => {
+    const bytes = encNode({ tag: "success", attrs: { id: "7" } });
+    const frame = u8(0x02, deflateRawSync(bytes));
+    expect(frame[1]).not.toBe(0x78); // raw deflate has no zlib header
+    const decoded = await decodeFrame(frame);
+    expect(decoded.compressed).toBe(true);
+    expect(decoded.node.tag).toBe("success");
+    expect(decoded.node.attrs.id).toBe("7");
+  });
+
+  test("still inflates a zlib-wrapped frame behind the 0x02 flag", async () => {
     const bytes = encNode({ tag: "success", attrs: { id: "7" } });
     const frame = u8(0x02, deflateSync(bytes));
     const decoded = await decodeFrame(frame);

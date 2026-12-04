@@ -3,8 +3,8 @@
 WhatsApp Web does not speak XML on the wire. Chat, status, receipt and IQ
 traffic is a tokenised binary stream: single/double-byte dictionary tokens for
 common tag and attribute names, length-prefixed strings, packed nibble/hex
-strings, JID pairs and nested lists. A frame may also be zlib-compressed behind
-a flag byte.
+strings, JID pairs and nested lists. A frame may also be deflated behind a flag
+byte.
 
 This folder is the decoder for that format, kept **outside the engine's C++
 modules** on purpose: the engine only knows how to capture bytes; one protocol's
@@ -47,8 +47,8 @@ console.log(nodeToJson(node));       // plain JSON, binary content as base64
 `decodeFrame(input, { encoding })` accepts a `Uint8Array`, `ArrayBuffer`, hex
 (with or without spaces/`0x`), base64, or raw text. It understands:
 
-* the `0x00` plain-frame prefix and the `0x02` zlib-deflate flag (inflated with
-  the platform `DecompressionStream`),
+* the `0x00` plain-frame prefix and the `0x02` deflate flag (raw deflate, which
+  is what WhatsApp sends; a zlib-wrapped body still decodes too),
 * LucyN's captured preview form `[binary 812 bytes] 00 01 …`,
 * raw nodes with no flag byte at all.
 

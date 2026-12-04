@@ -505,7 +505,7 @@ test/              example.js — five jobs on five websites
 dashboard/         capture dashboard assets
 scripts/           install.sh, update_cef.sh
 third_party/       cef/ (binary distro, downloaded) + mongoose (vendored)
-docs/              commands, node client, moonbug, building
+docs/              commands, node client, moonbug, building, whatsapp status flow
 engine-history/    build history: SESSION*.md, HANDOFF.md, CHANGES.md, AGENTS.md, ORG_README.md
 ```
 
@@ -517,6 +517,7 @@ engine-history/    build history: SESSION*.md, HANDOFF.md, CHANGES.md, AGENTS.md
 | [docs/node-client.md](docs/node-client.md) | the `@lucyn/browser` package, method by method |
 | [docs/moonbug.md](docs/moonbug.md) | captures, the dashboard, NULLBYTE signing |
 | [docs/building.md](docs/building.md) | prerequisites, CMake options, tests, troubleshooting |
+| [docs/whatsapp-status.md](docs/whatsapp-status.md) | how WhatsApp Web uploads media and publishes a status (reverse-engineered) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | how to propose changes |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | licences of what ships with this |
 | [LUCYN_ENGINE_API_SPEC.md](LUCYN_ENGINE_API_SPEC.md) | engine configuration, such as it is |

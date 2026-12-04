@@ -56,7 +56,7 @@ function printFrame(frame) {
   const { node, compressed, bytes, frameBytes } = frame;
   const nodes = countNodes(node);
   console.log(
-    `— ${compressed ? "zlib-deflated" : "plain"} · ${bytes} B decoded from ${frameBytes} B · ${nodes} node(s)`,
+    `— ${compressed ? "deflated" : "plain"} · ${bytes} B decoded from ${frameBytes} B · ${nodes} node(s)`,
   );
   console.log(json ? JSON.stringify(nodeToJson(node), null, 2) : formatNode(node));
 }
